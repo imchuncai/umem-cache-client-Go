@@ -5,10 +5,9 @@ package client
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
-	"fmt"
 	"net/netip"
-	"slices"
 	"sync/atomic"
 	"time"
 
@@ -24,7 +23,26 @@ type Cluster struct {
 	Leader netip.AddrPort
 }
 
-type ClusterClient struct {
+func (cluster *Cluster) threadNR(deadline time.Time, config *tls.Config) (n uint32, err error) {
+	for _, m := range cluster.Machines {
+		conf, err := AdminConfig(deadline, m.Addr.String(), config)
+		if err == nil || deadlineExceeded(deadline) {
+			return conf.ThreadNR, err
+		}
+	}
+	return 0, errors.New("request threadNR failed")
+}
+
+func (cluster *Cluster) checkNewNodes(deadline time.Time, addresses []string, config *tls.Config) error {
+	threadNR, err := cluster.threadNR(deadline, config)
+	if err != nil {
+		return err
+	}
+
+	return checkNewNodes(deadline, addresses, config, &threadNR)
+}
+
+type __ClusterClient struct {
 	threadNR uint32
 	config   Config
 
@@ -32,7 +50,7 @@ type ClusterClient struct {
 	next atomic.Pointer[_ClusterClient]
 }
 
-func NewCluster(addresses []string, config Config) (*ClusterClient, error) {
+func newCluster(addresses []string, config Config) (*__ClusterClient, error) {
 	if len(addresses) == 0 {
 		return nil, errors.New("empty addresses")
 	}
@@ -48,30 +66,24 @@ func NewCluster(addresses []string, config Config) (*ClusterClient, error) {
 		return nil, err
 	}
 
-	var _threadNR uint32
-	for _, m := range cluster.Machines {
-		_threadNR, err = threadNR(deadline, m.Addr.String(), config.TLSConfig)
-		if err == nil || deadlineExceeded(deadline) {
-			break
-		}
-	}
+	threadNR, err := cluster.threadNR(deadline, config.TLSConfig)
 	if err != nil {
-		return nil, fmt.Errorf("get threadNR failed: %w", err)
+		return nil, err
 	}
 
 	curr := &_ClusterClient{
 		nil,
 		newAuthority(authority),
 		cluster,
-		newMembers(cluster.Machines, _threadNR, config),
+		newMembers(cluster.Machines, threadNR, config),
 	}
-	c := &ClusterClient{threadNR: _threadNR, config: config}
+	c := &__ClusterClient{threadNR: threadNR, config: config}
 	c.curr.Store(curr)
 	c.next.Store(curr)
 	return c, nil
 }
 
-func (c *ClusterClient) rebuild(client *_ClusterClient) <-chan struct{} {
+func (c *__ClusterClient) rebuild(client *_ClusterClient) <-chan struct{} {
 	ch := make(chan struct{})
 	next := &_ClusterClient{updating: ch}
 	if !c.next.CompareAndSwap(client, next) {
@@ -88,7 +100,7 @@ func (c *ClusterClient) rebuild(client *_ClusterClient) <-chan struct{} {
 	return ch
 }
 
-func (c *ClusterClient) do(f func(ctx context.Context, deadline time.Time, client *_ClusterClient) error) error {
+func (c *__ClusterClient) do(f func(ctx context.Context, deadline time.Time, client *_ClusterClient) error) error {
 	deadline := c.config.deadline()
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
@@ -106,14 +118,14 @@ func (c *ClusterClient) do(f func(ctx context.Context, deadline time.Time, clien
 
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return err
 		case <-c.rebuild(client):
 		}
 	}
 }
 
 // Note: get is guaranteed called at most once
-func (c *ClusterClient) GetOrSet(key []byte, get proto.FallbackGetFunc) (val []byte, err error) {
+func (c *__ClusterClient) GetOrSet(key []byte, get proto.FallbackGetFunc) (val []byte, err error) {
 	h1, h2 := murmurHash3_x64_128(key, 74)
 	err = c.do(func(ctx context.Context, deadline time.Time, client *_ClusterClient) error {
 		val, err = client.GetOrSet(ctx, deadline, c.threadNR, key, h1, h2, get)
@@ -122,29 +134,22 @@ func (c *ClusterClient) GetOrSet(key []byte, get proto.FallbackGetFunc) (val []b
 	return
 }
 
-func (c *ClusterClient) Del(key []byte) error {
+func (c *__ClusterClient) Del(key []byte) error {
 	h1, h2 := murmurHash3_x64_128(key, 74)
 	return c.do(func(ctx context.Context, deadline time.Time, client *_ClusterClient) error {
 		return client.Del(ctx, deadline, c.threadNR, key, h1, h2)
 	})
 }
 
-func (c *ClusterClient) Cluster() (cluster Cluster, err error) {
+func (c *__ClusterClient) Cluster() (cluster Cluster, err error) {
 	err = c.do(func(ctx context.Context, deadline time.Time, client *_ClusterClient) error {
 		cluster, err = client.Cluster(ctx, deadline)
 		return err
 	})
-	return Cluster{
-		Cluster: proto.Cluster{
-			cluster.Type,
-			cluster.Version,
-			slices.Clone(cluster.Machines),
-		},
-		Leader: cluster.Leader,
-	}, err
+	return
 }
 
-func (c *ClusterClient) Close() {
+func (c *__ClusterClient) Close() {
 	client := c.curr.Swap(nil)
 	if client != nil {
 		client.Close()

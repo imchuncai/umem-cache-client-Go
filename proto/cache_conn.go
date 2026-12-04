@@ -39,6 +39,25 @@ type CacheConn struct {
 	writer *bufio.Writer
 }
 
+func __config(deadline time.Time, conn net.Conn) (Config, error) {
+	res := make([]byte, 8+8+4+4+4+4)
+	err := communicate(deadline, conn, []byte{byte(_CMD_CONFIG)}, res)
+	if err != nil {
+		return Config{}, err
+	}
+
+	return Config{
+		binary.LittleEndian.Uint64(res),
+		binary.LittleEndian.Uint64(res[8:]),
+		binary.LittleEndian.Uint32(res[16:]),
+		binary.LittleEndian.Uint32(res[20:]),
+		binary.LittleEndian.Uint32(res[24:]),
+		res[28] == 1,
+		res[29] == 1,
+		res[30] == 1,
+	}, nil
+}
+
 func connect(deadline time.Time, conn net.Conn, threadID uint32) error {
 	req := make([]byte, 4+4)
 	req[0] = byte(_CMD_CONNECT)
@@ -63,6 +82,30 @@ func DialCache(deadline time.Time, address string, threadID uint32, config *tls.
 		writer = bufio.NewWriterSize(conn, _DEFAULT_BUFFER_SIZE)
 	}
 	return &CacheConn{conn, bufio.NewReaderSize(conn, _DEFAULT_BUFFER_SIZE), writer}, nil
+}
+
+func DialCache2(deadline time.Time, address string, threadID uint32, config *tls.Config) (*CacheConn, Config, error) {
+	conn, err := dial(deadline, address, config)
+	if err != nil {
+		return nil, Config{}, fmt.Errorf("dial failed: %w", err)
+	}
+
+	conf, err := __config(deadline, conn)
+	if err != nil {
+		return nil, Config{}, fmt.Errorf("request config failed: %w", err)
+	}
+
+	err = connect(deadline, conn, threadID)
+	if err != nil {
+		conn.Close()
+		return nil, Config{}, fmt.Errorf("request connect failed: %w", err)
+	}
+
+	var writer *bufio.Writer
+	if config != nil {
+		writer = bufio.NewWriterSize(conn, _DEFAULT_BUFFER_SIZE)
+	}
+	return &CacheConn{conn, bufio.NewReaderSize(conn, _DEFAULT_BUFFER_SIZE), writer}, conf, nil
 }
 
 func (c *CacheConn) SetDeadline(deadline time.Time) error {
@@ -100,11 +143,6 @@ func (c *CacheConn) read(b []byte) error {
 
 func (c *CacheConn) bufferRead(b []byte) error {
 	_, err := io.ReadFull(c.reader, b)
-	return err
-}
-
-func (c *CacheConn) bufferDiscard(n int) error {
-	_, err := c.reader.Discard(n)
 	return err
 }
 
@@ -189,12 +227,6 @@ func (c *CacheConn) Del(key []byte) error {
 type Stats struct {
 	Error error
 
-	ConfigThreadNR   uint32
-	ConfigTCPTimeout uint32
-	ConfigMaxConn    uint32
-	ConfigMemLimit   uint64
-	Version          uint64
-
 	StatNanoseconds uint64
 	Connects        uint64
 	Disconnects     uint64
@@ -209,35 +241,21 @@ func (c *CacheConn) Stats() Stats {
 		return Stats{Error: fmt.Errorf("write cmd failed: %w", err)}
 	}
 
-	const sizeV1 = 76
-	res := make([]byte, 4+sizeV1)
-	err = c.bufferRead(res)
+	res := make([]byte, 6*8)
+	err = c.read(res)
 	if err != nil {
 		return Stats{Error: fmt.Errorf("read failed: %w", err)}
 	}
-	size := binary.LittleEndian.Uint32(res)
 
-	var stats Stats
-	stats.ConfigThreadNR = binary.LittleEndian.Uint32(res[4:])
-	stats.ConfigTCPTimeout = binary.LittleEndian.Uint32(res[8:])
-	stats.ConfigMaxConn = binary.LittleEndian.Uint32(res[12:])
-	stats.ConfigMemLimit = binary.LittleEndian.Uint64(res[16:])
-	stats.Version = binary.LittleEndian.Uint64(res[24:])
-
-	stats.StatNanoseconds = binary.LittleEndian.Uint64(res[32:])
-	stats.Connects = binary.LittleEndian.Uint64(res[40:])
-	stats.Disconnects = binary.LittleEndian.Uint64(res[48:])
-	stats.Hits = binary.LittleEndian.Uint64(res[56:])
-	stats.Misses = binary.LittleEndian.Uint64(res[64:])
-	stats.Dels = binary.LittleEndian.Uint64(res[72:])
-
-	if size > sizeV1 {
-		err := c.bufferDiscard(int(size) - sizeV1)
-		if err != nil {
-			return Stats{Error: fmt.Errorf("discard failed: %w", err)}
-		}
+	return Stats{
+		nil,
+		binary.LittleEndian.Uint64(res),
+		binary.LittleEndian.Uint64(res[8:]),
+		binary.LittleEndian.Uint64(res[16:]),
+		binary.LittleEndian.Uint64(res[24:]),
+		binary.LittleEndian.Uint64(res[32:]),
+		binary.LittleEndian.Uint64(res[40:]),
 	}
-	return stats
 }
 
 func (c *CacheConn) Close() {

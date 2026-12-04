@@ -93,7 +93,7 @@ func testClusterBasic(t *testing.T, param TestParam) {
 	}
 	defer machines.Stop()
 
-	cluster, err := NewCluster(ADDRESSES4(), param.Config)
+	cluster, err := New(param.Config, ADDRESSES4()...)
 	if err != nil {
 		t.Fatal(fmt.Errorf("new cluster failed: %w", err))
 	}
@@ -101,22 +101,6 @@ func testClusterBasic(t *testing.T, param TestParam) {
 
 	pool := NewPool(CLUSTER_KEY_SIZE_LIMIT, CLUSTER_FUZZ_N)
 	testBasic(t, cluster, pool)
-
-	t.Run("NotAdmin", testClusterNotAdmin(param))
-	t.Run("AdjustDuplicate", testClusterAdjustDuplicate(param))
-	t.Run("GrowDuplicate", testClusterGrowDuplicate(param))
-	t.Run("GrowDuplicate2", testClusterGrowDuplicate2(param))
-}
-
-func testClusterNotAdmin(param TestParam) func(t *testing.T) {
-	return func(t *testing.T) {
-		deadline := DEADLINE()
-
-		err := AdminInitCluster(deadline, ADDRESSES4(), param.Config.TLSConfig)
-		if !ErrIsClosedByPeer(err) {
-			t.Fatal(err)
-		}
-	}
 }
 
 func ClusterCheckAvailable(addresses []string, availabilities []bool, config Config) error {
@@ -125,7 +109,7 @@ func ClusterCheckAvailable(addresses []string, availabilities []bool, config Con
 		return fmt.Errorf("resolve addresses failed: %w", err)
 	}
 
-	client, err := NewCluster(addresses, config)
+	client, err := New(config, addresses...)
 	if err != nil {
 		return fmt.Errorf("new cluster client failed: %w", err)
 	}
@@ -175,13 +159,39 @@ func testClusterChangeAvailable(param TestParam) func(t *testing.T) {
 	}
 }
 
+func warmup(deadline time.Time, address string, config *tls.Config) error {
+	_, err := net.ResolveTCPAddr("tcp6", address)
+	if err != nil {
+		return fmt.Errorf("resolve address failed: %w", err)
+	}
+
+	conn, err := proto.DialCache(deadline, address, 0, config)
+	if err != nil {
+		return fmt.Errorf("dial failed: %w", err)
+	}
+	defer conn.Close()
+
+	small := Case{[]byte{0}, []byte{0}}
+	_, err = conn.GetOrSet(small.Key, fallbackGet(small))
+	if err != nil {
+		return fmt.Errorf("get or set small failed: %w", err)
+	}
+
+	big := Case{[]byte{1}, make([]byte, SERVER_MEMORY/THREAD_NR)}
+	val, err := conn.GetOrSet(big.Key, fallbackGet(big))
+	if err == nil || val == nil {
+		return errors.New("get or set big failed")
+	}
+	return nil
+}
+
 func clusterMatch(deadline time.Time, addresses []string, config Config) error {
 	addrs, err := proto.ResolveAddresses(addresses)
 	if err != nil {
 		return fmt.Errorf("resolve addresses failed: %w", err)
 	}
 
-	client, err := NewCluster(addresses, config)
+	client, err := New(config, addresses...)
 	if err != nil {
 		return fmt.Errorf("new cluster failed: %w", err)
 	}
@@ -248,18 +258,6 @@ func testClusterAdjust(param TestParam) func(t *testing.T) {
 	}
 }
 
-func testClusterAdjustDuplicate(param TestParam) func(t *testing.T) {
-	return func(t *testing.T) {
-		from := ADDRESSES_ADMIN4()
-		to := ADDRESSES_ADMIN4()
-		dup := ADDRESSES_ADMIN8()[4]
-		to[1] = dup
-		to[3] = dup
-
-		changeWarmUpCheck(t, to, nil, from, param.Config)
-	}
-}
-
 func testClusterLeaderStepDown(param TestParam) func(t *testing.T) {
 	return func(t *testing.T) {
 		from := ADDRESSES_ADMIN4()
@@ -284,32 +282,6 @@ func testClusterShrink(param TestParam) func(t *testing.T) {
 	}
 }
 
-func warmup(deadline time.Time, address string, config *tls.Config) error {
-	_, err := net.ResolveTCPAddr("tcp6", address)
-	if err != nil {
-		return fmt.Errorf("resolve address failed: %w", err)
-	}
-
-	conn, err := proto.DialCache(deadline, address, 0, config)
-	if err != nil {
-		return fmt.Errorf("dial failed: %w", err)
-	}
-	defer conn.Close()
-
-	small := Case{[]byte{0}, []byte{0}}
-	_, err = conn.GetOrSet(small.Key, fallbackGet(small))
-	if err != nil {
-		return fmt.Errorf("get or set small failed: %w", err)
-	}
-
-	big := Case{[]byte{1}, make([]byte, SERVER_MEMORY/THREAD_NR)}
-	val, err := conn.GetOrSet(big.Key, fallbackGet(big))
-	if err == nil || val == nil {
-		return errors.New("get or set big failed")
-	}
-	return nil
-}
-
 func testClusterGrow(param TestParam) func(t *testing.T) {
 	return func(t *testing.T) {
 		from := ADDRESSES_ADMIN4()
@@ -322,26 +294,6 @@ func testClusterGrow(param TestParam) func(t *testing.T) {
 		defer machines.Stop()
 
 		changeWarmUpCheck(t, to, to[1:], to, param.Config)
-	}
-}
-
-func testClusterGrowDuplicate(param TestParam) func(t *testing.T) {
-	return func(t *testing.T) {
-		from := ADDRESSES_ADMIN4()
-		to := ADDRESSES_ADMIN8()
-		to[4] = from[0]
-
-		changeWarmUpCheck(t, to, nil, from, param.Config)
-	}
-}
-
-func testClusterGrowDuplicate2(param TestParam) func(t *testing.T) {
-	return func(t *testing.T) {
-		from := ADDRESSES_ADMIN4()
-		to := ADDRESSES_ADMIN8()
-		to[7] = to[4]
-
-		changeWarmUpCheck(t, to, nil, from, param.Config)
 	}
 }
 

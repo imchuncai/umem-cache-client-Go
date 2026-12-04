@@ -1,24 +1,24 @@
 .. SPDX-License-Identifier: BSD-3-Clause
-.. Copyright (C) 2025, Shu De Zheng <imchuncai@gmail.com>. All Rights Reserved.
+.. Copyright (C) 2025-2026, Shu De Zheng <imchuncai@gmail.com>. All Rights Reserved.
 
 ====================
-UMEM-CACHE-CLIENT-GO
+Umem-cache-client-Go
 ====================
-UMEM-CACHE-CLIENT-GO is an UMEM-CACHE client written in Go. This is also the
-test project of UMEM-CACHE.
+Umem-cache-client-Go is an Umem-cache client written in Go. This is also the
+test project of `Umem-cache <https://github.com/imchuncai/umem-cache>`_.
 
 Multilingual 多语言
 ==================
 
 - `简体中文 <https://github.com/imchuncai/umem-cache-client-Go/tree/master/Documentation/translations/zh_CN/README.rst>`_
 
-TEST SOURCE CODE
+Test Source Code
 ================
 ::
 
 	make SRC=../umem-cache
 
-TEST EXECUTABLE
+Test Executable
 ===============
 ::
 

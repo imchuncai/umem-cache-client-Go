@@ -17,7 +17,7 @@ func powerOf2(n uint) bool {
 
 func ResolveAddresses(addresses []string) ([]netip.AddrPort, error) {
 	n := uint(len(addresses))
-	if n < 4 || n > math.MaxUint32 || !powerOf2(n) {
+	if n < 4 || n > math.MaxInt32 || !powerOf2(n) {
 		return nil, errors.New("bad cluster size")
 	}
 

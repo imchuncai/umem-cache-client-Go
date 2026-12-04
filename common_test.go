@@ -257,13 +257,7 @@ func (machines Machines) Stop() error {
 	return err
 }
 
-type ClientInterface interface {
-	GetOrSet(key []byte, get proto.FallbackGetFunc) (val []byte, err error)
-	Del(key []byte) error
-	Close()
-}
-
-func testBasic(t *testing.T, client ClientInterface, pool Pool) {
+func testBasic(t *testing.T, client Client, pool Pool) {
 	t.Run("Get", testGet(client, pool))
 	t.Run("Del", testDel(client, pool))
 	t.Run("GetOrSet", testGetOrSet(client, pool))
@@ -284,7 +278,7 @@ func fallbackGet(tc Case) proto.FallbackGetFunc {
 	}
 }
 
-func getOrSet(tb testing.TB, client ClientInterface, tc Case) []byte {
+func getOrSet(tb testing.TB, client Client, tc Case) []byte {
 	val, err := client.GetOrSet(tc.Key, fallbackGet(tc))
 	if err != nil {
 		tb.Fatalf("got error: %v test case: %v", err, tc)
@@ -292,19 +286,19 @@ func getOrSet(tb testing.TB, client ClientInterface, tc Case) []byte {
 	return val
 }
 
-func del(tb testing.TB, client ClientInterface, tc Case) {
+func del(tb testing.TB, client Client, tc Case) {
 	err := client.Del(tc.Key)
 	if err != nil {
 		tb.Fatalf("got error: %v, key size: %d", err, len(tc.Key))
 	}
 }
 
-func set(tb testing.TB, client ClientInterface, tc Case) {
+func set(tb testing.TB, client Client, tc Case) {
 	del(tb, client, tc)
 	getOrSet(tb, client, tc)
 }
 
-func check(tb testing.TB, client ClientInterface, tc Case) {
+func check(tb testing.TB, client Client, tc Case) {
 	val := getOrSet(tb, client, tc)
 	if string(val) != string(tc.Val) {
 		tb.Fatalf("want: %v, got size: %d", tc, len(val))
@@ -324,7 +318,7 @@ func badFallbackGet() proto.FallbackGetFunc {
 	}
 }
 
-func badGetOrSet(t *testing.T, client ClientInterface, tc Case) {
+func badGetOrSet(t *testing.T, client Client, tc Case) {
 	_, err := client.GetOrSet(tc.Key, badFallbackGet())
 	if !errors.Is(err, errBadFallbackGet) {
 		t.Fatalf("want error: %v, got error: %v test case: %v",
@@ -351,14 +345,14 @@ func fuzz(pool Pool, f func(t *testing.T, tc Case, randV []byte)) func(t *testin
 	}
 }
 
-func testGet(client ClientInterface, pool Pool) func(t *testing.T) {
+func testGet(client Client, pool Pool) func(t *testing.T) {
 	return fuzz(pool, func(t *testing.T, tc Case, randV []byte) {
 		set(t, client, tc)
 		check(t, client, tc)
 	})
 }
 
-func testDel(client ClientInterface, pool Pool) func(t *testing.T) {
+func testDel(client Client, pool Pool) func(t *testing.T) {
 	return fuzz(pool, func(t *testing.T, tc Case, randV []byte) {
 		set(t, client, tc)
 		del(t, client, tc)
@@ -370,7 +364,7 @@ func testDel(client ClientInterface, pool Pool) func(t *testing.T) {
 	})
 }
 
-func testGetOrSet(client ClientInterface, pool Pool) func(t *testing.T) {
+func testGetOrSet(client Client, pool Pool) func(t *testing.T) {
 	return fuzz(pool, func(t *testing.T, tc Case, randV []byte) {
 		set(t, client, tc)
 		tc2 := Case{tc.Key, randV}
@@ -383,7 +377,7 @@ func testGetOrSet(client ClientInterface, pool Pool) func(t *testing.T) {
 	})
 }
 
-func testBadGetOrSet(client ClientInterface, pool Pool) func(t *testing.T) {
+func testBadGetOrSet(client Client, pool Pool) func(t *testing.T) {
 	return fuzz(pool, func(t *testing.T, tc Case, randV []byte) {
 		del(t, client, tc)
 		badGetOrSet(t, client, tc)
@@ -392,7 +386,7 @@ func testBadGetOrSet(client ClientInterface, pool Pool) func(t *testing.T) {
 	})
 }
 
-func testConcurrentSet(client ClientInterface, pool Pool) func(t *testing.T) {
+func testConcurrentSet(client Client, pool Pool) func(t *testing.T) {
 	return fuzz(pool, func(t *testing.T, tc Case, randV []byte) {
 		del(t, client, tc)
 

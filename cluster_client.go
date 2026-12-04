@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"net/netip"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/imchuncai/umem-cache-client-Go/proto"
@@ -30,20 +31,6 @@ func (c *_ClusterClient) Close() {
 	}
 }
 
-func __cluster(deadline time.Time, address netip.AddrPort, config *tls.Config) (Cluster, error) {
-	conn, err := proto.Dial(deadline, address.String(), config)
-	if err != nil {
-		return Cluster{}, fmt.Errorf("dial:%s failed: %w", address, err)
-	}
-	defer conn.Close()
-
-	cluster, err := conn.Cluster(deadline)
-	if err != nil {
-		return Cluster{}, fmt.Errorf("request cluster failed: %w", err)
-	}
-	return Cluster{cluster, address}, nil
-}
-
 func cluster(deadline time.Time, addresses []string, config *tls.Config) (Cluster, error) {
 	for {
 		cp := make([]string, len(addresses))
@@ -54,7 +41,7 @@ func cluster(deadline time.Time, addresses []string, config *tls.Config) (Cluste
 		var leader netip.AddrPort
 		var err error
 		for _, addr := range cp {
-			leader, err = __leader(deadline, addr, config)
+			leader, err = AdminLeader(deadline, addr, config)
 			if err == nil {
 				break
 			}
@@ -63,9 +50,9 @@ func cluster(deadline time.Time, addresses []string, config *tls.Config) (Cluste
 			}
 		}
 
-		cluster, err := __cluster(deadline, leader, config)
+		cluster, err := AdminCluster(deadline, leader.String(), config)
 		if err == nil {
-			return cluster, nil
+			return Cluster{cluster, leader}, nil
 		}
 		if deadlineExceeded(deadline) {
 			return Cluster{}, err
@@ -196,7 +183,14 @@ func (c *_ClusterClient) Cluster(ctx context.Context, deadline time.Time) (Clust
 		return Cluster{}, os.ErrDeadlineExceeded
 	case v := <-ch:
 		if v == c.cluster.Version {
-			return c.cluster, nil
+			return Cluster{
+				Cluster: proto.Cluster{
+					c.cluster.Type,
+					c.cluster.Version,
+					slices.Clone(c.cluster.Machines),
+				},
+				Leader: c.cluster.Leader,
+			}, nil
 		}
 		return Cluster{}, fmt.Errorf("cluster version changed from : %d to %d", c.cluster.Version, v)
 	}

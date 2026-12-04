@@ -19,6 +19,7 @@ type command byte
 
 const (
 	_CMD_CONNECT command = iota
+	_CMD_CONFIG
 	_CMD_LEADER
 	_CMD_CLUSTER
 	_CMD_AUTHORITY
@@ -166,6 +167,21 @@ func (c *Conn) Cluster(deadline time.Time) (Cluster, error) {
 	}
 
 	return Cluster{ClusterType(_type), version, machines}, nil
+}
+
+type Config struct {
+	Version       uint64
+	MemLimit      uint64
+	ThreadNR      uint32
+	TCPTimeout    uint32
+	MaxConn       uint32
+	Raft          bool
+	JoinedCluster bool
+	Admin         bool
+}
+
+func (c *Conn) Config(deadline time.Time) (Config, error) {
+	return __config(deadline, c.conn)
 }
 
 func (c *Conn) Close() {

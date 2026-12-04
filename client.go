@@ -4,7 +4,7 @@
 package client
 
 import (
-	"crypto/tls"
+	"errors"
 	"fmt"
 	"math/bits"
 	"sync"
@@ -13,68 +13,69 @@ import (
 	"github.com/imchuncai/umem-cache-client-Go/proto"
 )
 
-type Client struct {
-	timeout time.Duration
-
-	threads []thread
+type Client interface {
+	GetOrSet(key []byte, get proto.FallbackGetFunc) ([]byte, error)
+	Del(key []byte) error
+	Cluster() (Cluster, error)
+	Close()
 }
 
-func threadNR(deadline time.Time, address string, config *tls.Config) (uint32, error) {
-	conn, err := proto.DialCache(deadline, address, 0, config)
-	if err != nil {
-		return 0, fmt.Errorf("dial: %s thread 0 failed: %w", address, err)
-	}
-	defer conn.Close()
-
-	err = conn.SetDeadline(deadline)
-	if err != nil {
-		return 0, fmt.Errorf("set deadline failed: %w", err)
-	}
-
-	stats := conn.Stats()
-	if stats.Error != nil {
-		return 0, fmt.Errorf("request stats failed: %w", stats.Error)
-	}
-	return stats.ConfigThreadNR, nil
-}
-
-func New(address string, config Config) (*Client, error) {
+// Note: Client is thread safe.
+func New(config Config, addresses ...string) (Client, error) {
 	err := config.check()
 	if err != nil {
 		return nil, err
 	}
 
-	deadline := time.Now().Add(config.Timeout)
-	threadNR, err := threadNR(deadline, address, config.TLSConfig)
-	if err != nil {
-		return nil, fmt.Errorf("get threadNR failed: %w", err)
+	if len(addresses) == 0 {
+		return nil, errors.New("empty addresses")
 	}
 
-	return &Client{
+	if len(addresses) > 1 {
+		return newCluster(addresses, config)
+	}
+
+	deadline := time.Now().Add(config.Timeout)
+	conf, err := AdminConfig(deadline, addresses[0], config.TLSConfig)
+	if err != nil {
+		return nil, fmt.Errorf("request config failed: %w", err)
+	}
+	if conf.Raft {
+		return newCluster(addresses, config)
+	}
+
+	return &_Client{
 		timeout: config.Timeout,
-		threads: newThreads(address, threadNR, config)}, nil
+		threads: newThreads(addresses[0], conf.ThreadNR, config),
+	}, nil
 }
 
-func (c *Client) dispatch(key []byte) *thread {
+type _Client struct {
+	timeout time.Duration
+
+	threads []thread
+}
+
+func (c *_Client) dispatch(key []byte) *thread {
 	h1, _ := murmurHash3_x64_128(key, 74)
 	hi, _ := bits.Mul64(h1, uint64(len(c.threads)))
 	return &c.threads[hi]
 }
 
-func (c *Client) deadline() time.Time {
+func (c *_Client) deadline() time.Time {
 	return time.Now().Add(c.timeout)
 }
 
 // Note: get is guaranteed called at most once
-func (c *Client) GetOrSet(key []byte, get proto.FallbackGetFunc) ([]byte, error) {
+func (c *_Client) GetOrSet(key []byte, get proto.FallbackGetFunc) ([]byte, error) {
 	return c.dispatch(key).GetOrSet(c.deadline(), key, get)
 }
 
-func (c *Client) Del(key []byte) error {
+func (c *_Client) Del(key []byte) error {
 	return c.dispatch(key).Del(c.deadline(), key)
 }
 
-func (c *Client) Stats() []proto.Stats {
+func (c *_Client) Stats() []proto.Stats {
 	deadline := c.deadline()
 	stats := make([]proto.Stats, len(c.threads))
 	var wg sync.WaitGroup
@@ -89,7 +90,11 @@ func (c *Client) Stats() []proto.Stats {
 	return stats
 }
 
-func (c *Client) Close() {
+func (c *_Client) Cluster() (Cluster, error) {
+	return Cluster{}, errors.New("not built with RAFT")
+}
+
+func (c *_Client) Close() {
 	for i := range c.threads {
 		c.threads[i].Close()
 	}

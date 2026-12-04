@@ -26,14 +26,15 @@ func TestClient(t *testing.T) {
 	}
 	defer machine.Stop()
 
-	client, err := New(MachineAddress(CLIENT_PORT), param.Config)
+	t.Run("Stats", testStatsClient(param))
+
+	client, err := New(param.Config, MachineAddress(CLIENT_PORT))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.Close()
 
 	t.Run("TooManyConnections", testClientTooManyConnections(param))
-	t.Run("Stats", testClientStats(client))
 	t.Run("Timeout", testClientTimeout(client))
 
 	// Note: if we run basic test on t.Failed(), previous fail log will be wiped
@@ -78,18 +79,22 @@ func testClientTooManyConnections(param TestParam) func(t *testing.T) {
 	}
 }
 
-func testClientStats(client *Client) func(t *testing.T) {
+func testStatsClient(param TestParam) func(t *testing.T) {
 	return func(t *testing.T) {
+		address := MachineAddress(CLIENT_PORT)
+		client, err := NewStatsClient(address, TIMEOUT, param.Config.TLSConfig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+
 		stats := client.Stats()
-		if len(stats) != len(client.threads) {
+		if len(stats) != len(client.conns) {
 			t.Fatal("bad stats length")
 		}
 		for _, s := range stats {
 			if s.Error != nil {
 				t.Fatalf("got error: %v", s.Error)
-			}
-			if int(s.ConfigThreadNR) != len(client.threads) {
-				t.Fatal("bad ConfigThreadNR")
 			}
 			if s.Connects == 0 {
 				t.Fatal("bad Connects")
@@ -107,7 +112,7 @@ func testClientStats(client *Client) func(t *testing.T) {
 	}
 }
 
-func testClientTimeout(client *Client) func(t *testing.T) {
+func testClientTimeout(client Client) func(t *testing.T) {
 	return func(t *testing.T) {
 		tc := Case{
 			[]byte("hello"),

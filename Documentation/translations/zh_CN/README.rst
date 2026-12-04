@@ -1,10 +1,11 @@
 .. SPDX-License-Identifier: BSD-3-Clause
-.. Copyright (C) 2025, Shu De Zheng <imchuncai@gmail.com>. All Rights Reserved.
+.. Copyright (C) 2025-2026, Shu De Zheng <imchuncai@gmail.com>. All Rights Reserved.
 
 ====================
-UMEM-CACHE-CLIENT-GO
+Umem-cache-client-Go
 ====================
-UMEM-CACHE-CLIENT-GO是UMEM-CACHE的Go客户端，它同时也是UMEM-CACHE的测试项目。
+Umem-cache-client-Go是Umem-cache的Go客户端，它同时也是
+`Umem-cache <https://github.com/imchuncai/umem-cache>`_ 的测试项目。
 
 Multilingual 多语言
 ==================
